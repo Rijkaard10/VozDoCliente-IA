@@ -97,18 +97,18 @@ Não fazem parte do MVP:
 - [x] Criação da base do frontend com **React + Vite**.
 - [x] Configuração inicial de lint com **Oxlint**.
 - [x] Estrutura local instalada e validada com `npm run dev`.
-- [x] Telas responsivas de demonstração com formulário, painel, histórico e gestão de ações.
+- [x] Telas responsivas com formulário, painel, histórico e gestão de ações.
+- [x] API Flask integrada ao frontend, com autenticação local, SQLite e contrato OpenAPI.
+- [x] Adaptadores para Firebase Authentication, Cloud Firestore e Gemini no modo de produção.
 
 ### Próximas etapas
 
-- [ ] Implementar o backend/API.
-- [ ] Integrar Firebase Authentication.
-- [ ] Integrar Cloud Firestore.
-- [ ] Integrar Gemini API.
-- [ ] Criar testes.
+- [ ] Validar o fluxo em um projeto Firebase e Gemini configurado.
 - [ ] Criar pipeline de CI/CD.
 - [ ] Realizar deploy.
 - [ ] Registrar evidências de testes, deploy e consumo.
+
+O frontend exige login para abrir o painel. O modo local começa com uma base SQLite vazia e produz classificações por regras. Os dados gerados pela antiga demonstração no navegador ficam fora da base da API.
 
 ---
 
@@ -188,7 +188,6 @@ flowchart TD
 
     API -->|Leitura e escrita| DB[(Cloud Firestore)]
 
-    Front -->|Consultas autorizadas previstas| DB
 ```
 
 ## 3.3 Responsabilidades
@@ -467,11 +466,12 @@ sequenceDiagram
 /api/v1
 ```
 
-## 8.2 Rotas planejadas
+## 8.2 Rotas disponíveis
 
 | Método | Rota | Acesso | Objetivo |
 |---|---|---|---|
 | `GET` | `/api/v1/health` | Público | Verificar disponibilidade. |
+| `POST` | `/api/v1/auth/login` | Público e limitado | Autenticar gestor e obter token Bearer. |
 | `POST` | `/api/v1/feedbacks` | Público e limitado | Criar feedback. |
 | `GET` | `/api/v1/feedbacks` | Gestor | Listar feedbacks. |
 | `GET` | `/api/v1/feedbacks/{id}` | Gestor | Consultar um feedback. |
@@ -708,20 +708,7 @@ Responsabilidades:
 
 ## 10.4 Variáveis de ambiente planejadas
 
-```env
-GEMINI_API_KEY=
-GEMINI_MODEL=
-FIREBASE_PROJECT_ID=
-FIREBASE_SERVICE_ACCOUNT_JSON=
-RATE_LIMIT_HMAC_SECRET=
-ALLOWED_ORIGIN=
-AI_REQUESTS_PER_MINUTE=
-AI_REQUESTS_PER_DAY=
-AI_TIMEOUT_SECONDS=
-APP_ENV=
-```
-
-O arquivo real `.env` não deverá ser versionado.
+O [`.env.example`](.env.example) lista as variáveis da aplicação. Configure os valores reais no `.env` local ou no ambiente de execução. Somente `VITE_API_BASE_URL` é lida pelo código do navegador.
 
 ## 10.5 Git e commits
 
@@ -829,11 +816,12 @@ Qualquer migração para plano pago deverá exigir uma nova revisão da estimati
 
 ## 12.1 Pré-requisitos
 
-Para executar o frontend atual:
+Para executar o projeto:
 
 - Git;
 - Node.js;
-- npm.
+- npm;
+- Python 3.12 ou superior.
 
 ## 12.2 Clonar o repositório
 
@@ -844,25 +832,32 @@ cd VozDoCliente-IA
 
 ## 12.3 Instalar dependências
 
-```bash
-npm install
+```powershell
+npm ci
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
+
+No `.env`, configure `LOCAL_MANAGER_EMAIL`, `LOCAL_MANAGER_PASSWORD` e `LOCAL_SESSION_SECRET`. Gere um segredo local com `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Se o arquivo já existir, acrescente os campos que faltam. O `.env.example` mantém os valores sensíveis vazios.
 
 ## 12.4 Executar em desenvolvimento
 
-```bash
+Em um terminal, inicie a API:
+
+```powershell
+.\.venv\Scripts\python.exe -m flask --app backend.app run --port 5000
+```
+
+Em outro terminal, inicie o frontend:
+
+```powershell
 npm run dev
 ```
 
-O Vite exibirá no terminal o endereço local da aplicação, normalmente semelhante a:
+Abra [o painel](http://localhost:5173/) e entre com as credenciais do `.env`. Use [o formulário público](http://localhost:5173/#/enviar) para adicionar um feedback. O Vite encaminha as chamadas `/api` ao Flask na porta 5000. A documentação está em [`/docs`](http://127.0.0.1:5000/docs).
 
-```text
-http://localhost:5173/
-```
-
-O endereço inicial abre o painel com dados fictícios. O menu leva ao histórico e ao formulário público. Para abrir o formulário diretamente, use `/#/enviar`. Para entrar pela tela do gestor, use `/#/gestor`.
-
-A demonstração salva registros e alterações no armazenamento local do navegador. Novos feedbacks aparecem como **Sem análise**. Os exemplos já incluem sentimentos e sugestões fictícias. Use somente dados fictícios no formulário. As telas usam o módulo `src/services/feedbacks.js` para armazenar e consultar os feedbacks.
+Com `APP_ENV=development` e `AI_PROVIDER=local`, a API grava em `instance/vozdocliente.sqlite3` e classifica feedbacks por regras. Para testar o Gemini com o mesmo banco, configure `AI_PROVIDER=gemini` e `GEMINI_API_KEY`. A variável `GEMINI_API` é aceita como alternativa quando `GEMINI_API_KEY` está vazia.
 
 ## 12.5 Build
 
@@ -872,21 +867,30 @@ npm run build
 
 ## 12.6 Preview do build
 
-```bash
-npm run preview
-```
+O Flask serve a pasta `dist/` em `/` depois de `npm run build`. Com a API em execução, abra [a aplicação na porta 5000](http://127.0.0.1:5000/).
 
-## 12.7 Lint
+## 12.7 Lint e testes
 
-Use o script de lint definido no `package.json` do projeto:
-
-```bash
+```powershell
 npm run lint
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-## 12.8 Backend
+## 12.8 Integração com Firebase e Gemini
 
-O backend e a autenticação do gestor ainda fazem parte da etapa de implementação. O acesso de demonstração abre somente os dados armazenados no próprio navegador. A integração deverá usar as rotas da seção 8 e o ID token do Firebase conforme a seção 4.
+Instale as dependências de nuvem:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-cloud.txt
+```
+
+1. No Firebase, habilite o login por e-mail e senha e crie a conta do gestor. Use [`set_custom_user_claims`](https://firebase.google.com/docs/auth/admin/custom-claims#defining_roles_via_firebase_functions_on_user_creation) do Admin SDK para atribuir a claim `gestor: true` ao UID dessa conta. O gestor deve entrar novamente depois de alterar a claim.
+2. Configure um banco Cloud Firestore em modo nativo e aplique os arquivos `firestore.rules` e `firestore.indexes.json` no projeto escolhido. Confira se os índices concluíram a criação antes de usar os filtros. A API usa as coleções `feedbacks`, `metricas` e `rate_limits`.
+3. Configure `APP_ENV=production`, `AI_PROVIDER=gemini`, `GEMINI_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_WEB_API_KEY` e `RATE_LIMIT_HMAC_SECRET`. O último deve ter pelo menos 32 caracteres. Use Application Default Credentials ou forneça o JSON administrativo em `FIREBASE_SERVICE_ACCOUNT_JSON`.
+4. Em origens separadas, configure `VITE_API_BASE_URL` com a origem da API, sem `/api/v1`, e `ALLOWED_ORIGIN` com a origem do frontend. Gere o build depois de configurar a variável do Vite.
+5. Sob proxy reverso, ajuste `TRUSTED_PROXY_HOPS` à cadeia de proxies confiáveis que preenche `X-Forwarded-For`. Configure os logs de acesso do ambiente para omitir a query string da busca, que pode incluir nomes ou trechos do feedback.
+
+O ponto de entrada WSGI é `backend.app:create_app`. A instância Flask usa o ID token do Firebase para validar as operações do gestor. O token permanece na sessão da aba até expirar ou até o logout. A busca por trecho no Firestore examina os documentos que correspondem aos filtros de sentimento e status, conforme o volume esperado para o MVP. As métricas são mantidas junto às operações de gravação da API. Se já existirem documentos cadastrados fora dela, inicialize `metricas/geral` com as contagens correspondentes antes de usar o painel.
 
 As instruções de instalação Python deverão ser adicionadas aqui quando `backend/` e `requirements.txt` forem efetivamente criados.
 

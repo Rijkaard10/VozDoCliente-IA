@@ -1,0 +1,225 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "VozDoCliente IA",
+    "version": "1.0.0",
+    "description": "Recepção de feedbacks e acompanhamento das ações do gestor."
+  },
+  "servers": [{ "url": "/api/v1" }],
+  "security": [{ "Gestor": [] }],
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Verificar se a API está respondendo",
+        "security": [],
+        "responses": {
+          "200": { "description": "API ativa", "content": { "application/json": { "example": { "data": { "status": "ok" }, "request_id": "identificador" } } } }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "summary": "Autenticar gestor",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object",
+            "required": ["email", "password"],
+            "properties": {
+              "email": { "type": "string", "format": "email", "maxLength": 254 },
+              "password": { "type": "string", "format": "password", "maxLength": 1024 }
+            }
+          } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Token Bearer e validade em segundos",
+            "content": { "application/json": { "schema": {
+              "type": "object", "required": ["data", "request_id"],
+              "properties": {
+                "data": {
+                  "type": "object", "required": ["token", "expires_in"],
+                  "properties": { "token": { "type": "string" }, "expires_in": { "type": "integer" } }
+                },
+                "request_id": { "type": "string" }
+              }
+            } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/feedbacks": {
+      "post": {
+        "summary": "Analisar e registrar feedback público",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object",
+            "required": ["texto"],
+            "properties": {
+              "nome": { "type": ["string", "null"], "maxLength": 80 },
+              "texto": { "type": "string", "minLength": 10, "maxLength": 2000 }
+            }
+          } } }
+        },
+        "responses": {
+          "201": {
+            "description": "Análise concluída e feedback salvo",
+            "content": { "application/json": { "schema": {
+              "type": "object", "required": ["data", "request_id"],
+              "properties": {
+                "data": {
+                  "type": "object", "required": ["id", "mensagem"],
+                  "properties": { "id": { "type": "string", "format": "uuid" }, "mensagem": { "type": "string" } }
+                },
+                "request_id": { "type": "string" }
+              }
+            } } }
+          },
+          "429": {
+            "description": "Limite de solicitações atingido",
+            "headers": { "Retry-After": { "schema": { "type": "integer" }, "description": "Tempo em segundos" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "get": {
+        "summary": "Listar feedbacks do mais recente para o mais antigo",
+        "parameters": [
+          { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100000, "default": 1 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 50, "default": 8 } },
+          { "name": "busca", "in": "query", "schema": { "type": "string", "maxLength": 200 }, "description": "Trecho do nome ou da mensagem, sem distinção de acentos ou maiúsculas." },
+          { "name": "sentimento", "in": "query", "schema": { "$ref": "#/components/schemas/Sentiment" } },
+          { "name": "status", "in": "query", "schema": { "$ref": "#/components/schemas/Status" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de resultados e total filtrado",
+            "content": { "application/json": { "schema": {
+              "type": "object", "required": ["data", "request_id"],
+              "properties": {
+                "data": {
+                  "type": "object", "required": ["items", "page", "limit", "total"],
+                  "properties": {
+                    "items": { "type": "array", "items": { "$ref": "#/components/schemas/Feedback" } },
+                    "page": { "type": "integer" }, "limit": { "type": "integer" }, "total": { "type": "integer" }
+                  }
+                },
+                "request_id": { "type": "string" }
+              }
+            } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/feedbacks/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/FeedbackId" }],
+      "get": {
+        "summary": "Consultar um feedback",
+        "responses": { "200": { "$ref": "#/components/responses/Feedback" }, "default": { "$ref": "#/components/responses/Error" } }
+      },
+      "delete": {
+        "summary": "Excluir um feedback",
+        "responses": { "204": { "description": "Feedback excluído" }, "default": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/feedbacks/{id}/status": {
+      "parameters": [{ "$ref": "#/components/parameters/FeedbackId" }],
+      "patch": {
+        "summary": "Atualizar o status da ação",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object",
+            "required": ["status_acao"],
+            "properties": { "status_acao": { "$ref": "#/components/schemas/Status" } }
+          } } }
+        },
+        "responses": { "200": { "$ref": "#/components/responses/Feedback" }, "default": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/dashboard/metricas": {
+      "get": {
+        "summary": "Consultar totais de feedback por sentimento e status",
+        "responses": {
+          "200": {
+            "description": "Contagem de feedbacks",
+            "content": { "application/json": { "schema": {
+              "type": "object", "required": ["data", "request_id"],
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "required": ["total", "positivo", "negativo", "neutro", "pendente", "em_analise", "concluido"],
+                  "properties": {
+                    "total": { "type": "integer" }, "positivo": { "type": "integer" }, "negativo": { "type": "integer" },
+                    "neutro": { "type": "integer" }, "pendente": { "type": "integer" }, "em_analise": { "type": "integer" },
+                    "concluido": { "type": "integer" }
+                  }
+                },
+                "request_id": { "type": "string" }
+              }
+            } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": { "Gestor": { "type": "http", "scheme": "bearer" } },
+    "parameters": {
+      "FeedbackId": { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+    },
+    "schemas": {
+      "Sentiment": { "type": "string", "enum": ["POSITIVO", "NEGATIVO", "NEUTRO"] },
+      "Status": { "type": "string", "enum": ["PENDENTE", "EM_ANALISE", "CONCLUIDO"] },
+      "Feedback": {
+        "type": "object",
+        "required": ["id", "cliente_nome", "texto_original", "sentimento_ia", "plano_acao_ia", "status_acao", "criado_em", "atualizado_em", "atualizado_por", "modelo_ia", "versao_prompt"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "cliente_nome": { "type": ["string", "null"] },
+          "texto_original": { "type": "string" },
+          "sentimento_ia": { "$ref": "#/components/schemas/Sentiment" },
+          "plano_acao_ia": { "type": "string" },
+          "status_acao": { "$ref": "#/components/schemas/Status" },
+          "criado_em": { "type": "string", "format": "date-time" },
+          "atualizado_em": { "type": "string", "format": "date-time" },
+          "atualizado_por": { "type": ["string", "null"] },
+          "modelo_ia": { "type": "string" },
+          "versao_prompt": { "type": "string" }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": ["error", "request_id"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["code", "message"],
+            "properties": { "code": { "type": "string" }, "message": { "type": "string" } }
+          },
+          "request_id": { "type": "string" }
+        }
+      }
+    },
+    "responses": {
+      "Error": {
+        "description": "Erro de validação, autorização, limite ou dependência",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Feedback": {
+        "description": "Feedback",
+        "content": { "application/json": { "schema": {
+          "type": "object", "required": ["data", "request_id"],
+          "properties": { "data": { "$ref": "#/components/schemas/Feedback" }, "request_id": { "type": "string" } }
+        } } }
+      }
+    }
+  }
+}

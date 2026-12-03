@@ -1,9 +1,9 @@
 import Icon from '../components/Icon'
 import FeedbackTable from '../components/FeedbackTable'
 import { sentiments, statuses } from '../services/feedbacks'
+import useApiQuery from '../services/useApiQuery'
 
 const numberFormat = new Intl.NumberFormat('pt-BR')
-const pendingAnalysis = { label: 'Sem análise', tone: 'muted' }
 
 function SentimentChart({ total, breakdown }) {
   let offset = 0
@@ -35,19 +35,19 @@ function SentimentChart({ total, breakdown }) {
   )
 }
 
-function StatusChart({ records }) {
+function StatusChart({ metrics }) {
   return (
     <section className="panel chart-panel">
       <h2>Acompanhamento de ações</h2>
       <p>Andamento dos feedbacks recebidos</p>
       <ul className="status-bars">
         {Object.entries(statuses).map(([status, { label, tone }]) => {
-          const count = records.filter(record => record.status_acao === status).length
+          const count = metrics[status.toLowerCase()]
           return (
             <li key={status}>
               <div><span>{label}</span><strong>{numberFormat.format(count)}</strong></div>
               <div className="bar-track" aria-hidden="true">
-                <span className={tone} style={{ width: `${records.length ? count / records.length * 100 : 0}%` }} />
+                <span className={tone} style={{ width: `${metrics.total ? count / metrics.total * 100 : 0}%` }} />
               </div>
             </li>
           )
@@ -57,14 +57,22 @@ function StatusChart({ records }) {
   )
 }
 
-export default function Dashboard({ records, onSelect }) {
+export default function Dashboard({ token, revision, onSelect, onUnauthorized, onRetry }) {
+  const summary = useApiQuery('/dashboard/metricas', token, revision, onUnauthorized)
+  const recent = useApiQuery('/feedbacks?limit=4', token, revision, onUnauthorized)
+  const error = summary.error || recent.error
+  if (error) {
+    return <div className="panel load-error"><p role="alert">{error}</p><button className="button secondary" onClick={onRetry}>Tentar novamente</button></div>
+  }
+  if (summary.loading || recent.loading) return <p role="status">Carregando o painel…</p>
+
+  const metrics = summary.data
   const breakdown = Object.entries(sentiments).map(([key, item]) => ({
     ...item,
     title: `${item.label}s`,
-    count: records.filter(record => record.sentimento_ia === key).length,
+    count: metrics[key.toLowerCase()],
   }))
-  const withoutAnalysis = records.length - breakdown.reduce((sum, item) => sum + item.count, 0)
-  const cards = [{ title: 'Total de feedbacks', tone: 'plum', icon: 'message', count: records.length }, ...breakdown]
+  const cards = [{ title: 'Total de feedbacks', tone: 'plum', icon: 'message', count: metrics.total }, ...breakdown]
 
   return (
     <>
@@ -75,7 +83,7 @@ export default function Dashboard({ records, onSelect }) {
       <section className="hero">
         <div className="hero-copy">
           <h2>Coleta de feedbacks</h2>
-          <p>Experimente o formulário que os clientes usarão para enviar suas opiniões.</p>
+          <p>Abra o formulário público para receber opiniões dos clientes.</p>
           <a className="button hero-button" href="#/enviar">Abrir formulário <Icon name="arrow" size={17} /></a>
         </div>
         <div className="hero-art" aria-hidden="true">
@@ -97,15 +105,15 @@ export default function Dashboard({ records, onSelect }) {
         ))}
       </div>
       <div className="charts">
-        <SentimentChart total={records.length} breakdown={withoutAnalysis ? [...breakdown, { ...pendingAnalysis, count: withoutAnalysis }] : breakdown} />
-        <StatusChart records={records} />
+        <SentimentChart total={metrics.total} breakdown={breakdown} />
+        <StatusChart metrics={metrics} />
       </div>
       <section className="panel history-panel">
         <div className="panel-heading">
           <div><h2>Feedbacks recentes</h2><p>Últimas mensagens recebidas</p></div>
           <a className="button secondary" href="#/historico">Ver histórico <Icon name="arrow" size={16} /></a>
         </div>
-        <FeedbackTable records={records.slice(0, 4)} onSelect={onSelect} label="Feedbacks recentes" emptyMessage="Ainda não há feedbacks registrados." />
+        <FeedbackTable records={recent.data.items} onSelect={onSelect} label="Feedbacks recentes" emptyMessage="Ainda não há feedbacks registrados." />
       </section>
     </>
   )

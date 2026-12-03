@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Brand from './components/Brand'
 import FeedbackDetail from './components/FeedbackDetail'
 import Icon from './components/Icon'
@@ -6,7 +6,8 @@ import Dashboard from './pages/Dashboard'
 import FeedbackForm from './pages/FeedbackForm'
 import History from './pages/History'
 import ManagerAccess from './pages/ManagerAccess'
-import { deleteFeedback, listFeedbacks, updateFeedbackStatus } from './services/feedbacks'
+import { api, readToken, writeSession } from './services/api'
+import useApiQuery from './services/useApiQuery'
 import './App.css'
 
 const pages = {
@@ -21,34 +22,32 @@ function readPage() {
   return Object.hasOwn(pages, candidate) ? candidate : '/painel'
 }
 
-function loadFeedbacks() {
-  try {
-    return { records: listFeedbacks(), error: '' }
-  } catch {
-    return { records: [], error: 'Não foi possível carregar os feedbacks deste navegador.' }
-  }
-}
-
-function Manager({ page }) {
-  const [{ records, error }, setSnapshot] = useState(loadFeedbacks)
+function Manager({ page, token, onLogout, onUnauthorized }) {
+  const [revision, setRevision] = useState(0)
   const [selectedId, setSelectedId] = useState(null)
+  const [detailRevision, setDetailRevision] = useState(0)
+  const detail = useApiQuery(selectedId ? `/feedbacks/${selectedId}` : null, token, detailRevision, onUnauthorized)
+  const View = page === '/historico' ? History : Dashboard
 
-  function setRecords(updated) {
-    setSnapshot({ records: updated, error: '' })
+  function select(id) {
+    setSelectedId(id)
+    setDetailRevision(value => value + 1)
   }
 
   function refresh() {
-    setSnapshot(loadFeedbacks())
+    setRevision(value => value + 1)
   }
 
-  useEffect(() => {
-    window.addEventListener('storage', refresh)
-    return () => window.removeEventListener('storage', refresh)
-  }, [])
-
-  const selected = records.find(record => record.id === selectedId)
-  const activePage = page === '/historico' ? <History records={records} onSelect={setSelectedId} /> :
-    <Dashboard records={records} onSelect={setSelectedId} />
+  async function mutate(path, options) {
+    try {
+      const result = await api(path, { ...options, token })
+      refresh()
+      return result
+    } catch (error) {
+      if (error.status === 401) onUnauthorized()
+      throw error
+    }
+  }
 
   return (
     <div className="app-shell">
@@ -62,9 +61,9 @@ function Manager({ page }) {
           <a href="#/enviar"><Icon name="form" /> Formulário público <Icon className="nav-external" name="external" size={14} /></a>
         </nav>
         <div className="sidebar-footer">
-          <a className="profile" href="#/gestor" aria-label="Área do gestor, sair do painel">
+          <a className="profile" href="#/gestor" onClick={onLogout} aria-label="Sair da área do gestor">
             <span className="avatar profile-avatar">G</span>
-            <span><strong>Área do gestor</strong><small>Acesso de demonstração</small></span>
+            <span><strong>Área do gestor</strong><small>Sair</small></span>
             <Icon name="logout" size={17} />
           </a>
         </div>
@@ -72,18 +71,28 @@ function Manager({ page }) {
       <div className="workspace">
         <header className="topbar">
           <div className="breadcrumb"><span>Painel do gestor</span><Icon name="right" size={14} /><strong>{pages[page]}</strong></div>
-          <span className="demo-label"><i aria-hidden="true" /> Demonstração</span>
         </header>
         <main className="content" id="conteudo" tabIndex={-1}>
-          {error ? (
-            <div className="panel load-error"><p role="alert">{error}</p><button className="button secondary" onClick={refresh}>Tentar novamente</button></div>
-          ) : activePage}
+          {detail.loading && <p className="detail-notice" role="status">Carregando detalhes…</p>}
+          {detail.error && (
+            <div className="panel load-error detail-notice">
+              <p role="alert">{detail.error}</p>
+              <div className="button-row">
+                <button className="button secondary" onClick={() => setSelectedId(null)}>Fechar</button>
+                <button className="button secondary" onClick={() => select(selectedId)}>Tentar novamente</button>
+              </div>
+            </div>
+          )}
+          <View token={token} revision={revision} onSelect={select} onUnauthorized={onUnauthorized} onRetry={refresh} />
         </main>
       </div>
-      {selected && (
-        <FeedbackDetail key={selected.id} record={selected} onClose={() => setSelectedId(null)}
-          onSave={(id, status) => setRecords(updateFeedbackStatus(id, status))}
-          onDelete={id => { setRecords(deleteFeedback(id)); setSelectedId(null) }} />
+      {detail.data && (
+        <FeedbackDetail key={detail.data.id} record={detail.data} onClose={() => setSelectedId(null)}
+          onSave={(id, status) => mutate(`/feedbacks/${id}/status`, { method: 'PATCH', body: { status_acao: status } })}
+          onDelete={async id => {
+            await mutate(`/feedbacks/${id}`, { method: 'DELETE' })
+            setSelectedId(null)
+          }} />
       )}
     </div>
   )
@@ -91,23 +100,24 @@ function Manager({ page }) {
 
 export default function App() {
   const [page, setPage] = useState(readPage)
-  const [demoAccess, setDemoAccess] = useState(() => {
-    if (readPage() === '/gestor') return false
-    try {
-      return sessionStorage.getItem('vozdocliente.demo') !== 'closed'
-    } catch {
-      return true
-    }
-  })
+  const [token, setToken] = useState(readToken)
+  const [sessionExpired, setSessionExpired] = useState(false)
+
+  function logout() {
+    setToken(null)
+    writeSession(null)
+    setSessionExpired(false)
+  }
+
+  const invalidateSession = useCallback(() => {
+    setToken(null)
+    writeSession(null)
+    setSessionExpired(true)
+  }, [])
 
   useEffect(() => {
     function navigate() {
-      const nextPage = readPage()
-      if (nextPage === '/gestor') {
-        setDemoAccess(false)
-        try { sessionStorage.setItem('vozdocliente.demo', 'closed') } catch { /* Keep the current tab state. */ }
-      }
-      setPage(nextPage)
+      setPage(readPage())
       window.scrollTo(0, 0)
     }
     window.addEventListener('hashchange', navigate)
@@ -115,16 +125,18 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    document.title = `${pages[page]} · VozDoCliente IA`
-  }, [page])
+    const title = page === '/enviar' || token ? pages[page] : pages['/gestor']
+    document.title = `${title} · VozDoCliente IA`
+  }, [page, token])
 
   const isForm = page === '/enviar'
-  const showManager = !isForm && page !== '/gestor' && demoAccess
+  const showManager = !isForm && page !== '/gestor' && token
 
-  function enterDemo() {
-    setDemoAccess(true)
-    try { sessionStorage.removeItem('vozdocliente.demo') } catch { /* Keep the current tab state. */ }
-    if (page === '/gestor') window.location.hash = '/painel'
+  function enter(session) {
+    writeSession(session)
+    setToken(session.token)
+    setSessionExpired(false)
+    if (readPage() === '/gestor') window.location.hash = '/painel'
   }
 
   return (
@@ -133,16 +145,16 @@ export default function App() {
         event.preventDefault()
         document.getElementById('conteudo')?.focus()
       }}>Ir para o conteúdo</a>
-      {showManager ? <Manager key={page} page={page} /> : (
+      {showManager ? <Manager key={page} page={page} token={token} onLogout={logout} onUnauthorized={invalidateSession} /> : (
         <div className="public-layout">
           <header className="public-header">
             <Brand href={isForm ? '#/enviar' : '#/gestor'} />
-            <a className="button secondary" href={isForm ? '#/gestor' : '#/enviar'}>
+            <a className="button secondary" href={isForm ? (token ? '#/painel' : '#/gestor') : '#/enviar'}>
               {isForm ? 'Área do gestor' : 'Formulário público'} <Icon name={isForm ? 'lock' : 'form'} size={16} />
             </a>
           </header>
           <main className="public-content" id="conteudo" tabIndex={-1}>
-            {isForm ? <FeedbackForm /> : <ManagerAccess onEnter={enterDemo} />}
+            {isForm ? <FeedbackForm /> : <ManagerAccess onEnter={enter} sessionExpired={sessionExpired} />}
           </main>
           <footer className="public-footer">VozDoCliente IA · Projeto acadêmico</footer>
         </div>

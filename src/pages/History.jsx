@@ -1,30 +1,36 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Icon from '../components/Icon'
 import FeedbackTable from '../components/FeedbackTable'
 import { sentiments, statuses } from '../services/feedbacks'
+import useApiQuery from '../services/useApiQuery'
 
 const pageSize = 8
 
-function searchText(value) {
-  return value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR')
-}
-
-export default function History({ records, onSelect }) {
+export default function History({ token, revision, onSelect, onUnauthorized, onRetry }) {
   const [query, setQuery] = useState('')
+  const [search, setSearch] = useState('')
   const [sentiment, setSentiment] = useState('')
   const [status, setStatus] = useState('')
-  const [page, setPage] = useState(1)
-  const term = searchText(query.trim())
-  const filtered = records.filter(record =>
-    (!sentiment || sentiment === (record.sentimento_ia ?? 'SEM_ANALISE')) &&
-    (!status || status === record.status_acao) &&
-    (!term || searchText(`${record.cliente_nome || 'Cliente anônimo'} ${record.texto_original}`).includes(term)),
-  )
-  const pages = Math.max(1, Math.ceil(filtered.length / pageSize))
-  const currentPage = Math.min(page, pages)
+  const [pagination, setPagination] = useState({ revision, page: 1 })
+  const currentPage = pagination.revision === revision ? pagination.page : 1
+  const params = new URLSearchParams({
+    page: currentPage, limit: pageSize, busca: search, sentimento: sentiment, status,
+  })
+  const feed = useApiQuery('/feedbacks?' + params, token, revision, onUnauthorized)
+  const total = feed.data?.total || 0
+  const pages = Math.max(1, Math.ceil(total / pageSize))
   const start = (currentPage - 1) * pageSize
-  const end = Math.min(start + pageSize, filtered.length)
+  const end = Math.min(start + pageSize, total)
   const activeFilters = query || sentiment || status
+  const searching = query.trim() !== search
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setSearch(query.trim())
+      setPagination({ revision, page: 1 })
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [query, revision])
 
   return (
     <>
@@ -37,34 +43,49 @@ export default function History({ records, onSelect }) {
           <label className="search-field">
             <span className="sr-only">Buscar no histórico</span>
             <Icon name="search" size={18} />
-            <input type="search" placeholder="Buscar por cliente ou mensagem…" value={query}
-              onChange={event => { setQuery(event.target.value); setPage(1) }} />
+            <input type="search" placeholder="Buscar por cliente ou mensagem…" value={query} maxLength={200}
+              onChange={event => setQuery(event.target.value)} />
           </label>
-          <select aria-label="Filtrar por sentimento" value={sentiment} onChange={event => { setSentiment(event.target.value); setPage(1) }}>
+          <select aria-label="Filtrar por sentimento" value={sentiment}
+            onChange={event => { setSentiment(event.target.value); setPagination({ revision, page: 1 }) }}>
             <option value="">Todos os sentimentos</option>
             {Object.entries(sentiments).map(([key, item]) => <option key={key} value={key}>{item.label}</option>)}
-            <option value="SEM_ANALISE">Sem análise</option>
           </select>
-          <select aria-label="Filtrar por status" value={status} onChange={event => { setStatus(event.target.value); setPage(1) }}>
+          <select aria-label="Filtrar por status" value={status}
+            onChange={event => { setStatus(event.target.value); setPagination({ revision, page: 1 }) }}>
             <option value="">Todos os status</option>
             {Object.entries(statuses).map(([key, item]) => <option key={key} value={key}>{item.label}</option>)}
           </select>
           {activeFilters && (
-            <button className="button secondary" onClick={() => { setQuery(''); setSentiment(''); setStatus(''); setPage(1) }}>Limpar</button>
+            <button className="button secondary" onClick={() => {
+              setQuery('')
+              setSearch('')
+              setSentiment('')
+              setStatus('')
+              setPagination({ revision, page: 1 })
+            }}>Limpar</button>
           )}
         </div>
-        <FeedbackTable records={filtered.slice(start, end)} onSelect={onSelect} label="Histórico de feedbacks"
-          emptyMessage={activeFilters ? 'Nenhum feedback corresponde aos filtros.' : 'Ainda não há feedbacks registrados.'} />
-        <div className="pagination">
-          <span role="status">{filtered.length ? `${start + 1}–${end} de ${filtered.length} feedbacks` : '0 feedbacks'}</span>
-          <div className="button-row">
-            <button className="icon-button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}
-              aria-label="Página anterior"><Icon name="left" size={18} /></button>
-            <span>{currentPage} / {pages}</span>
-            <button className="icon-button" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)}
-              aria-label="Próxima página"><Icon name="right" size={18} /></button>
-          </div>
-        </div>
+        {searching || feed.loading ? <p className="empty-state" role="status">Buscando feedbacks…</p> : feed.error ? (
+          <div className="load-error"><p role="alert">{feed.error}</p><button className="button secondary" onClick={onRetry}>Tentar novamente</button></div>
+        ) : (
+          <>
+            <FeedbackTable records={feed.data.items} onSelect={onSelect} label="Histórico de feedbacks"
+              emptyMessage={activeFilters ? 'Nenhum feedback corresponde aos filtros.' : 'Nenhum feedback nesta página.'} />
+            <div className="pagination">
+              <span role="status">{feed.data.items.length ? `${start + 1}–${end} de ${total} feedbacks` : `${total} feedbacks`}</span>
+              <div className="button-row">
+                <button className="icon-button" disabled={currentPage === 1}
+                  onClick={() => setPagination({ revision, page: Math.min(currentPage - 1, pages) })}
+                  aria-label="Página anterior"><Icon name="left" size={18} /></button>
+                <span>{currentPage} / {pages}</span>
+                <button className="icon-button" disabled={currentPage >= pages}
+                  onClick={() => setPagination({ revision, page: currentPage + 1 })}
+                  aria-label="Próxima página"><Icon name="right" size={18} /></button>
+              </div>
+            </div>
+          </>
+        )}
       </section>
     </>
   )
