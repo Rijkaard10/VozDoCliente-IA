@@ -97,10 +97,10 @@ Não fazem parte do MVP:
 - [x] Criação da base do frontend com **React + Vite**.
 - [x] Configuração inicial de lint com **Oxlint**.
 - [x] Estrutura local instalada e validada com `npm run dev`.
+- [x] Telas responsivas de demonstração com formulário, painel, histórico e gestão de ações.
 
 ### Próximas etapas
 
-- [ ] Desenvolver as telas do frontend.
 - [ ] Implementar o backend/API.
 - [ ] Integrar Firebase Authentication.
 - [ ] Integrar Cloud Firestore.
@@ -860,6 +860,10 @@ O Vite exibirá no terminal o endereço local da aplicação, normalmente semelh
 http://localhost:5173/
 ```
 
+O endereço inicial abre o painel com dados fictícios. O menu leva ao histórico e ao formulário público. Para abrir o formulário diretamente, use `/#/enviar`. Para entrar pela tela do gestor, use `/#/gestor`.
+
+A demonstração salva registros e alterações no armazenamento local do navegador. Novos feedbacks aparecem como **Sem análise**. Os exemplos já incluem sentimentos e sugestões fictícias. Use somente dados fictícios no formulário. As telas usam o módulo `src/services/feedbacks.js` para armazenar e consultar os feedbacks.
+
 ## 12.5 Build
 
 ```bash
@@ -882,7 +886,7 @@ npm run lint
 
 ## 12.8 Backend
 
-O backend ainda faz parte da etapa de implementação.
+O backend e a autenticação do gestor ainda fazem parte da etapa de implementação. O acesso de demonstração abre somente os dados armazenados no próprio navegador. A integração deverá usar as rotas da seção 8 e o ID token do Firebase conforme a seção 4.
 
 As instruções de instalação Python deverão ser adicionadas aqui quando `backend/` e `requirements.txt` forem efetivamente criados.
 
