@@ -18,6 +18,7 @@ dist-ssr
 .pytest_cache/
 __pycache__/
 instance/
+.artifacts/
 
 # Editor directories and files
 .vscode/*
