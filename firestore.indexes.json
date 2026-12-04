@@ -26,7 +26,5 @@
       ]
     }
   ],
-  "fieldOverrides": [
-    { "collectionGroup": "rate_limits", "fieldPath": "expira_em", "ttl": true, "indexes": [] }
-  ]
+  "fieldOverrides": []
 }

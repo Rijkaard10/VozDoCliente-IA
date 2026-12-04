@@ -776,9 +776,7 @@ A arquitetura principal atualmente planejada utiliza:
 - Gemini API;
 - GitHub/GitHub Actions.
 
-Portanto, a **AWS não faz parte do runtime principal desta versão**.
-
-Isso evita afirmar no documento que o sistema utiliza AWS enquanto o frontend e o backend estão sendo planejados sobre outra infraestrutura.
+O projeto também oferece uma implantação na **AWS Lambda**. Nesse modo, o React compilado e a API Flask são servidos juntos pela URL da função. Firebase Authentication, Firestore e Gemini continuam no Google.
 
 ## 11.3 AWS Pricing Calculator e CloudWatch
 
@@ -800,7 +798,7 @@ Caso o backend seja migrado no futuro para uma arquitetura AWS, por exemplo com 
 
 ## 11.4 Controle de consumo
 
-Antes e depois das demonstrações, a equipe deverá registrar:
+No deploy Lambda, o CloudWatch recebe os logs da função com retenção de sete dias. Antes e depois das demonstrações, a equipe deverá registrar:
 
 - data;
 - volume aproximado de uso;
@@ -891,6 +889,16 @@ Instale as dependências de nuvem:
 5. Sob proxy reverso, ajuste `TRUSTED_PROXY_HOPS` à cadeia de proxies confiáveis que preenche `X-Forwarded-For`. Configure os logs de acesso do ambiente para omitir a query string da busca, que pode incluir nomes ou trechos do feedback.
 
 O ponto de entrada WSGI é `backend.app:create_app`. A instância Flask usa o ID token do Firebase para validar as operações do gestor. O token permanece na sessão da aba até expirar ou até o logout. A busca por trecho no Firestore examina os documentos que correspondem aos filtros de sentimento e status, conforme o volume esperado para o MVP. As métricas são mantidas junto às operações de gravação da API. Se já existirem documentos cadastrados fora dela, inicialize `metricas/geral` com as contagens correspondentes antes de usar o painel.
+
+## 12.9 Deploy na AWS Lambda
+
+O deploy usa a função `vozdocliente-ia` em `us-east-2` (Ohio), Python 3.12, e uma URL HTTPS pública para servir o formulário e a API. As rotas administrativas exigem autenticação com a claim `gestor`. O Firestore continua privado. Nenhuma chave de acesso IAM ou chave privada de conta de serviço do Google é necessária.
+
+1. Na raiz do projeto, execute `npm ci` e `python deploy/aws/package.py`. O ZIP é gerado em `.artifacts/vozdocliente-lambda.zip`.
+2. No AWS CloudShell, envie o ZIP e `deploy/aws/deploy.sh`. Rode `bash deploy.sh role` para provisionar a função de execução. O acesso AWS dessa função fica restrito à escrita dos logs do projeto.
+3. No Google Cloud Shell, rode `bash firebase-federation.sh ID_DA_CONTA_AWS firebase-adc.json`, usando o arquivo em `deploy/aws/`. A configuração gerada vincula apenas a função de execução da Lambda à conta de serviço do projeto, com acesso a dados do Firestore e leitura do Firebase Authentication.
+4. Transfira a configuração de federação à sessão AWS. Disponibilize a chave Gemini somente em um arquivo temporário privado. Rode `bash deploy.sh vozdocliente-lambda.zip firebase-adc.json ARQUIVO_CHAVE_GEMINI CHAVE_WEB_FIREBASE` e remova a cópia temporária da chave. A função armazena sua configuração privada nas variáveis do ambiente Lambda.
+5. Valide `/api/v1/health`, envie um feedback fictício em `/#/enviar` e entre com um gestor cadastrado no Firebase. O Firestore Spark funciona com os índices compostos do repositório. A expiração TTL dos contadores fica desativada no Spark.
 
 As instruções de instalação Python deverão ser adicionadas aqui quando `backend/` e `requirements.txt` forem efetivamente criados.
 
